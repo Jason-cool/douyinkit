@@ -67,7 +67,7 @@ func TestCachedLoginStatusPreservesCaptureFailureUntilSuccess(t *testing.T) {
 	}
 }
 
-// These are isolated local HTML fixtures, not a connection to the user's server.
+// 使用独立的本地 HTML 测试页面，不连接用户的业务服务器。
 func TestBrowserQRFixtures(t *testing.T) {
 	if os.Getenv("DOUYINKIT_BROWSER_TEST") != "1" {
 		t.Skip("set DOUYINKIT_BROWSER_TEST=1 for browser fixtures")
@@ -205,7 +205,7 @@ func TestBrowserQRFixtures(t *testing.T) {
 		if st := c.CachedLoginStatus(); st.Stage != "logging_in" || st.DataURL != "" {
 			t.Fatalf("incorrect transition state: %+v", st)
 		}
-		// Restore this fixture's auth Cookie for the next capture-failure test.
+		// 恢复测试页面的登录 Cookie，用于后续二维码提取失败场景。
 		if err := b.SetCookies([]*proto.NetworkCookieParam{{Name: "sessionid", Value: "stale-cookie-fixture", Domain: ".douyin.com", Path: "/"}}); err != nil {
 			t.Fatal(err)
 		}

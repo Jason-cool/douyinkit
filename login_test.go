@@ -104,8 +104,8 @@ func TestConcurrentSnapshots(t *testing.T) {
 	wg.Wait()
 }
 
-// Opt-in: uses an isolated temporary browser profile and local HTML fixtures.
-// No Douyin navigation, QR scan, or real message sending is performed.
+// 按需启用：使用独立的临时浏览器配置和本地 HTML 测试页面。
+// 不访问抖音网站，不执行真实扫码，也不发送真实消息。
 func TestBrowserLoginFixtures(t *testing.T) {
 	if os.Getenv("DOUYINKIT_BROWSER_TEST") != "1" {
 		t.Skip("set DOUYINKIT_BROWSER_TEST=1 for local browser fixtures")
@@ -133,7 +133,17 @@ func TestBrowserLoginFixtures(t *testing.T) {
 	}
 	var html atomic.Value
 	html.Store("")
+	var selfResponse atomic.Value
+	selfResponse.Store(`{"status_code":0,"user":{"uid":"123","unique_id":"self-account","nickname":"本人昵称"}}`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/aweme/v1/web/user/profile/self/" {
+			if r.URL.Query().Get("aid") != "6383" {
+				t.Error("本人资料请求缺少应用标识")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(selfResponse.Load().(string)))
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(html.Load().(string)))
 	}))
@@ -174,8 +184,8 @@ func TestBrowserLoginFixtures(t *testing.T) {
 			}
 		})
 	}
-	// A ready chat consistently passes settleLogin and EnsureLogin without
-	// triggering a reload or requiring an arbitrary sleep.
+	// 私信页面就绪后，settleLogin 和 EnsureLogin 均应直接确认登录，
+	// 不应重新加载页面或进行固定时长的等待。
 	html.Store("<!doctype html>" + style + `<div class="conversationConversationItemwrapper">客户</div>`)
 	if err := page.Navigate(server.URL + "/chat"); err != nil {
 		t.Fatal(err)
@@ -188,6 +198,30 @@ func TestBrowserLoginFixtures(t *testing.T) {
 	}
 	if err := c.EnsureLogin(context.Background(), nil); err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, response, accountId string
+		wantError                 bool
+	}{
+		{"本人资料", `{"status_code":0,"user":{"uid":"123","unique_id":"self-account","nickname":"本人昵称"}}`, "self-account", false},
+		{"短号兼容", `{"status_code":0,"user":{"unique_id":"","short_id":"12345678"}}`, "12345678", false},
+		{"不能用内部uid替代抖音号", `{"status_code":0,"user":{"uid":"123"}}`, "", true},
+		{"账号字段缺失", `{"status_code":0,"user":{}}`, "", true},
+		{"零号无效", `{"status_code":0,"user":{"short_id":"0"}}`, "", true},
+		{"接口失败", `{"status_code":8,"user":{"unique_id":"other-account"}}`, "", true},
+		{"接口返回非JSON", `not-json`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selfResponse.Store(tc.response)
+			account, err := c.GetAccount(context.Background())
+			if (err != nil) != tc.wantError || account.UniqueId != tc.accountId {
+				t.Fatalf("account=%+v err=%v", account, err)
+			}
+			location, err := page.Eval(`() => location.pathname`)
+			if err != nil || location.Value.Str() != "/chat" {
+				t.Fatal("读取本人信息改变了私信页面")
+			}
+		})
 	}
 	c.cfg.AutoReply = false
 	c.cfg.FollowUpScreenshot = false

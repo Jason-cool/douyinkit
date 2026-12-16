@@ -13,7 +13,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-// SMSVerification contains no entered code and no unmasked phone number.
+// SMSVerification 不保存用户输入的验证码，也不包含未脱敏手机号。
 type SMSVerification struct {
 	ID                string `json:"verification_id"`
 	Method            string `json:"method"`
@@ -87,7 +87,7 @@ func (c *Client) clickSMSActionLocked(ctx context.Context, action string) error 
 	if err != nil {
 		return err
 	}
-	// Dispatch exactly once. An ambiguous timeout must not cause duplicate SMS.
+	// 短信操作只触发一次，结果不明确的超时不能导致重复发送。
 	el, err := c.page.Context(ctx).Element(selector)
 	if err != nil {
 		return errors.New("短信验证控件当前不可操作，请重新查询状态")
@@ -96,9 +96,9 @@ func (c *Client) clickSMSActionLocked(ctx context.Context, action string) error 
 	if err != nil || !usable.Value.Bool() {
 		return errors.New("短信验证控件当前不可操作，请重新查询状态")
 	}
-	// This container accepts DOM clicks with a user gesture while CDP mouse
-	// events can be silently ignored. Dispatch once; never replay an ambiguous
-	// SMS request through a second strategy.
+	// 该容器支持带用户手势的 DOM 点击，但可能忽略 CDP 鼠标事件。
+	// 操作只触发一次；短信请求结果不明确时，
+	// 不能换用另一种点击方式重复发送。
 	result, err := c.page.Context(ctx).Evaluate(rod.Eval(`sel => {const e=document.querySelector(sel);if(!e||e.disabled||e.closest('[disabled],[aria-disabled="true"]')||getComputedStyle(e).pointerEvents==='none')return false;e.click();return true}`, selector).ByUser())
 	if err != nil {
 		return err
@@ -109,8 +109,8 @@ func (c *Client) clickSMSActionLocked(ctx context.Context, action string) error 
 	return nil
 }
 
-// prepareSMSLocked only selects receive-SMS automatically. Resending always
-// requires SendSMSCode, and shares the same cooldown with concurrent callers.
+// prepareSMSLocked 仅自动选择接收短信验证码；重发必须显式调用
+// SendSMSCode，并与其他并发调用共用冷却时间。
 func (c *Client) prepareSMSLocked(ctx context.Context, resend bool) error {
 	state, err := c.observeLoginLocked(ctx)
 	if err != nil {
@@ -171,8 +171,8 @@ func (c *Client) prepareSMSLocked(ctx context.Context, resend bool) error {
 	}
 }
 
-// SendSMSCode selects receive-SMS, or resends once the cooldown has expired.
-// The optional id protects an existing verification from stale UI requests.
+// SendSMSCode 选择接收短信验证码，或在冷却结束后重新发送。
+// 可选的验证会话 ID 用于防止前端旧请求操作当前验证会话。
 func (c *Client) SendSMSCode(ctx context.Context, id string) (*LoginStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -197,8 +197,8 @@ func (c *Client) SendSMSCode(ctx context.Context, id string) (*LoginStatus, erro
 
 var smsCodePattern = regexp.MustCompile(`^[0-9]{4,8}$`)
 
-// SubmitSMSCode submits to this client's existing page. The code is never
-// stored in Client, returned in status, or written to the application log.
+// SubmitSMSCode 将验证码提交到当前客户端已有的页面。
+// 验证码不会保存在 Client 中，也不会出现在状态响应或应用日志中。
 func (c *Client) SubmitSMSCode(ctx context.Context, id, code string) (*LoginStatus, error) {
 	if !smsCodePattern.MatchString(code) {
 		return c.CachedLoginStatus(), errors.New("验证码必须为 4 至 8 位数字")
@@ -240,12 +240,12 @@ func (c *Client) SubmitSMSCode(ctx context.Context, id, code string) (*LoginStat
 	if err = el.SelectAllText(); err != nil {
 		return c.CachedLoginStatus(), errors.New("无法选择短信验证码输入框")
 	}
-	// Use a trusted input event, without Rod's text trace or storing the code.
+	// 使用可信输入事件填写验证码，避免产生 Rod 文本追踪或保存验证码。
 	err = (proto.InputInsertText{Text: code}).Call(c.page.Context(ctx))
 	if err != nil {
 		return c.CachedLoginStatus(), errors.New("填写短信验证码失败")
 	}
-	// Check actual button enablement after React processes the input.
+	// React 处理输入后，检查提交按钮是否实际可用。
 	selector, err = c.markSMSActionLocked(ctx, "submit")
 	if err != nil {
 		return c.CachedLoginStatus(), err
@@ -277,8 +277,8 @@ func (c *Client) SubmitSMSCode(ctx context.Context, id, code string) (*LoginStat
 		return c.CachedLoginStatus(), errors.New("验证码提交结果暂未确认，请查询登录状态")
 	}
 	c.lg.Log("短信验证码已提交，等待身份验证及登录确认")
-	// Return an accepted/verifying result promptly; qrCode polling continues
-	// observing the result. Production HTTP write_timeout is only 10 seconds.
+	// 及时返回已受理或验证中状态，由 qrCode 轮询继续观察验证结果。
+	// 需兼顾原生产环境 HTTP 写入超时仅为 10 秒的限制。
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		state, err = c.observeLoginLocked(ctx)

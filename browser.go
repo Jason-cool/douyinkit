@@ -201,6 +201,14 @@ func openPage(ctx context.Context, channel, base string, headless bool, logf fun
 }
 
 func openPageAtURL(ctx context.Context, channel, base string, headless bool, targetURL string, logf func(format string, args ...any)) (*rod.Browser, *rod.Page, func(), error) {
+	return openPageAtURLWithSession(ctx, channel, base, headless, targetURL, nil, logf)
+}
+
+func openPageWithSession(ctx context.Context, channel, base string, headless bool, state *SessionState, logf func(string, ...any)) (*rod.Browser, *rod.Page, func(), error) {
+	return openPageAtURLWithSession(ctx, channel, base, headless, chatURL, state, logf)
+}
+
+func openPageAtURLWithSession(ctx context.Context, channel, base string, headless bool, targetURL string, state *SessionState, logf func(format string, args ...any)) (*rod.Browser, *rod.Page, func(), error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
@@ -240,8 +248,8 @@ func openPageAtURL(ctx context.Context, channel, base string, headless bool, tar
 		}
 		return nil, nil, nil, fmt.Errorf("启动浏览器失败：%w（详细输出见 logs/chromium.log）", err)
 	}
-	// The browser connection needs a lifetime context, not a startup deadline.
-	// Cancel it on failed startup so in-flight Connect/Page calls actually stop.
+	// 浏览器连接使用覆盖整个生命周期的上下文，不能受启动超时限制。
+	// 启动失败时取消该上下文，使尚未完成的 Connect/Page 调用退出。
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	b := rod.New().Context(sessionCtx).ControlURL(u)
 	connectedOK := false
@@ -282,13 +290,18 @@ func openPageAtURL(ctx context.Context, channel, base string, headless bool, tar
 		return nil, nil, nil, fmt.Errorf("连接 DevTools 失败（耗时 %v）：%w", time.Since(phaseStart).Round(time.Millisecond), err)
 	}
 	connectedOK = true
+	if state != nil && len(state.Cookies) > 0 {
+		if err := b.Context(ctx).SetCookies(state.Cookies); err != nil {
+			return nil, nil, nil, fmt.Errorf("恢复创作者中心 Cookie 失败：%w", err)
+		}
+	}
 	logf("DevTools 已连接（%v）", time.Since(phaseStart).Round(time.Millisecond))
 	phaseStart = time.Now()
 	pageCtx, pageCancel := context.WithTimeout(ctx, 15*time.Second)
 	defer pageCancel()
-	// Page owns Mouse/Keyboard/root objects. Creating it on a temporary
-	// browser context leaves those objects canceled even if Page.Context is
-	// later replaced. Build the entire page on the lifetime context instead.
+	// Page 管理鼠标、键盘和根对象；若使用临时浏览器上下文创建页面，
+	// 即使之后替换 Page.Context，这些对象仍会因原上下文结束而失效。
+	// 因此页面及其关联对象都应使用覆盖整个生命周期的上下文创建。
 	type pageResult struct {
 		page *rod.Page
 		err  error
@@ -307,6 +320,11 @@ func openPageAtURL(ctx context.Context, channel, base string, headless bool, tar
 		return nil, nil, nil, fmt.Errorf("新建页面失败：%w", err)
 	}
 	logf("标签页已创建（%v）", time.Since(phaseStart).Round(time.Millisecond))
+	if state != nil {
+		if err := installSessionStorage(page.Context(ctx), state); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	phaseStart = time.Now()
 	navCtx, navCancel := context.WithTimeout(ctx, stepNavigateTimeout)
 	err = page.Context(navCtx).Navigate(targetURL)

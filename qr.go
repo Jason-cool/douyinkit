@@ -101,7 +101,7 @@ func (c *Client) fetchQRContextLocked(ctx context.Context) (*QRCode, error) {
 	v, evalErr := c.page.Context(pageCtx).Eval(refreshJS)
 	cancel()
 	if evalErr == nil && !v.Value.Nil() && !v.Value.Get("x").Nil() {
-		// DOM event fallback also works when CDP mouse events are not accepted.
+		// 页面不响应 CDP 鼠标事件时，使用 DOM 事件兜底。
 		clickCtx, clickCancel := context.WithTimeout(ctx, loginProbeTimeout)
 		_, _ = c.page.Context(clickCtx).Eval(JS_POINTER_CLICK_JS, v.Value.Get("x").Num(), v.Value.Get("y").Num())
 		clickCancel()
@@ -111,8 +111,8 @@ func (c *Client) fetchQRContextLocked(ctx context.Context) (*QRCode, error) {
 			captureErr = err
 		}
 	}
-	// Recheck after capture: the QR may have disappeared because scanning has
-	// completed. An incomplete transition must never erase browser storage.
+	// 截图后重新检查页面：二维码可能因扫码完成而消失。
+	// 登录跳转尚未完成时，不能清空浏览器存储。
 	state, err = c.observeLoginLocked(ctx)
 	if err != nil {
 		return nil, err
@@ -123,8 +123,8 @@ func (c *Client) fetchQRContextLocked(ctx context.Context) (*QRCode, error) {
 	if state.VerificationRequired || !state.QRVisible {
 		return nil, c.handleLoginPendingLocked(ctx, state)
 	}
-	// A visible QR with an existing Cookie still needs to be delivered. Failure
-	// here is a capture error, not proof that the user is completing login.
+	// 即使已有 Cookie，只要二维码仍可见，就应将其返回给前端。
+	// 此处失败属于二维码提取错误，不能据此判断用户正在完成登录。
 	path := filepath.Join(c.base, "shots", "qr_fail.png")
 	saveShot(c.page.Context(ctx), path)
 	err = fmt.Errorf("二维码元素可见但图片提取失败（保留 Cookie）：%w；页面截图 %s", captureErr, path)
@@ -133,7 +133,7 @@ func (c *Client) fetchQRContextLocked(ctx context.Context) (*QRCode, error) {
 	return nil, err
 }
 
-// cacheQR must be called with c.mu held. Snapshot reads use a separate lock.
+// cacheQR 调用时必须持有 c.mu；读取状态快照使用独立锁。
 func (c *Client) cacheQR(qr *QRCode) *QRCode {
 	c.clearVerificationLocked()
 	c.setLastQR(qr)
@@ -156,8 +156,8 @@ func (c *Client) grabQR(ctx context.Context, timeout time.Duration) (*QRCode, er
 			if err == nil {
 				return qr, nil
 			}
-			// A final fallback lookup timing out must not erase the useful image
-			// validation/capture error already observed on the primary element.
+			// 最后的兜底查找超时时，应保留主二维码元素已产生的图片校验
+			// 或截图错误，避免覆盖有助于排查问题的信息。
 			deadlineError := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 			if lastErr == nil || (!errors.Is(err, errQRNotFound) && !deadlineError) || errors.Is(lastErr, errQRNotFound) {
 				lastErr = err
@@ -192,7 +192,7 @@ func validateQRImage(data []byte) error {
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			r, g, bl, a := img.At(x, y).RGBA()
-			// Composite transparency onto white before counting dark pixels.
+			// 统计深色像素前，先将透明部分合成到白色背景上。
 			r, g, bl = r+0xffff-a, g+0xffff-a, bl+0xffff-a
 			if r>>8 < 110 && g>>8 < 110 && bl>>8 < 110 {
 				dark++
@@ -210,8 +210,8 @@ func validateQRImage(data []byte) error {
 	return nil
 }
 
-// settleLogin uses the same readiness test as Run/QRStatus. A positional list
-// match is never sufficient, and a slow page never causes Cookie deletion.
+// settleLogin 与 Run/QRStatus 使用相同的登录就绪判断。
+// 仅按位置匹配列表不能确认登录，页面加载慢也不能成为删除 Cookie 的依据。
 func (c *Client) settleLogin(ctx context.Context, timeout time.Duration) bool {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -245,8 +245,8 @@ func (c *Client) settleLogin(ctx context.Context, timeout time.Duration) bool {
 	return false
 }
 
-// LatestQR reads only a snapshot. It does not acquire the browser lock or call CDP.
-// Expired QR codes and QR codes from a confirmed login are not returned.
+// LatestQR 只读取快照，不获取浏览器锁，也不调用 CDP。
+// 二维码已过期或登录已确认时，不再返回缓存的二维码。
 func (c *Client) LatestQR() (*QRCode, bool) {
 	if c.loggedIn.Load() {
 		return nil, false
@@ -289,7 +289,7 @@ type LoginStatus struct {
 	Verification *SMSVerification `json:"verification,omitempty"`
 }
 
-// CachedLoginStatus never calls CDP or acquires the browser operation lock.
+// CachedLoginStatus 只读取缓存，不调用 CDP，也不获取浏览器操作锁。
 func (c *Client) CachedLoginStatus() *LoginStatus {
 	c.snapshotMu.RLock()
 	defer c.snapshotMu.RUnlock()

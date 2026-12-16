@@ -1,7 +1,7 @@
 package douyinkit
 
-// Locate only the extra identity-verification panel. Ordinary SMS login and
-// customer messages are deliberately excluded. Never select “发送短信验证”.
+// 仅定位额外身份验证面板，排除普通短信登录和客户聊天内容。
+// 不能选择“发送短信验证”方式。
 const smsVerificationDOMJS = `() => {
   const visible = e => {
     if (!e) return false;

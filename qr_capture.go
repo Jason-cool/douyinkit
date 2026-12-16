@@ -13,8 +13,8 @@ import (
 
 var errQRNotFound = errors.New("未找到二维码元素")
 
-// Read rendered pixels without scrolling or capturing the whole viewport.
-// Cross-origin images/tainted canvases fall back to a browser screenshot.
+// 直接读取已渲染的像素，不滚动页面，也不截取整个可视区域。
+// 跨域图片或受跨域限制的画布无法读取时，改用浏览器截图。
 const qrImageDataJS = `() => {
   const nodes = [this, ...this.querySelectorAll('canvas,img')];
   const out = [];
@@ -78,8 +78,8 @@ func (c *Client) captureQR(ctx context.Context, selector string) (*QRCode, error
 			}
 			issues = append(issues, "canvas/img："+err.Error())
 		}
-		// This has its own budget. Previously lookup + visibility + a whole-page
-		// screenshot/crop all shared 1.2s, which is too tight on a loaded server.
+		// 二维码截图使用独立超时时间；此前元素查找、可见性检测和整页截图裁剪
+		// 共用 1.2 秒超时时间，在服务器负载较高时容易超时。
 		cancel()
 		shotCtx, shotCancel := context.WithTimeout(ctx, 8*time.Second)
 		data, err := element.Context(shotCtx).Screenshot(proto.PageCaptureScreenshotFormatPng, 0)

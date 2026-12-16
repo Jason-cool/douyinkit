@@ -60,14 +60,15 @@ type Client struct {
 	browser *rod.Browser
 	page    *rod.Page
 	closeFn func()
-	// Snapshots have their own lock; HTTP reads never wait for browser work.
-	snapshotMu sync.RWMutex
-	lastQR     *QRCode
-	loggedIn   atomic.Bool
-	loginStage string
-	loginError string
-	// Guard the SSO transition after the QR disappears. No Cookie yet does
-	// not mean the browser is a guest or that its storage may be cleared.
+	// 状态快照使用独立锁，HTTP 读取状态时不等待浏览器操作。
+	snapshotMu     sync.RWMutex
+	lastQR         *QRCode
+	pendingSession *SessionState
+	loggedIn       atomic.Bool
+	loginStage     string
+	loginError     string
+	// 保护二维码消失后的单点登录跳转过程；尚未获取 Cookie，
+	// 不代表浏览器处于未登录状态，也不能据此清空浏览器存储。
 	loginHadQR          bool
 	loginUncertainSince time.Time
 	lastLoginRecovery   time.Time
@@ -251,14 +252,15 @@ func (c *Client) connectContextLocked(ctx context.Context) error {
 	c.clearVerificationLocked()
 	c.setLastQR(nil)
 	c.setLoginProgress("booting", nil)
-	b, page, closeFn, err := openPage(ctx, c.opt.Channel, c.base, c.headless, c.lg.Log)
+	b, page, closeFn, err := openPageWithSession(ctx, c.opt.Channel, c.base, c.headless, c.pendingSession, c.lg.Log)
 	if err != nil {
 		c.setLoginProgress("error", err)
 		return err
 	}
 	c.browser, c.page, c.closeFn = b, page, closeFn
-	// Browser readiness is separate from login readiness. EnsureLogin waits for
-	// actual page state; an old cookie must not add a fixed 68-second delay here.
+	c.pendingSession = nil
+	// 浏览器启动就绪与登录就绪分别判断，EnsureLogin 等待真实页面状态。
+	// 此处不能因存在旧 Cookie 而固定等待 68 秒。
 	c.lg.Log("浏览器连接就绪（%v），登录状态由页面检测确认", time.Since(started).Round(time.Millisecond))
 	return nil
 }
@@ -534,6 +536,13 @@ func (c *Client) SetAutoReply(on bool) {
 			c.lg.Log("已关闭自动回复（不再发送任何消息，二次消息照常截图）")
 		}
 	}
+}
+
+// SetReplyText 安全更新后续轮询使用的文案，避免与回复任务并发读写。
+func (c *Client) SetReplyText(text string) {
+	c.cfgMu.Lock()
+	c.cfg.ReplyText = text
+	c.cfgMu.Unlock()
 }
 
 func (c *Client) runtimeConfig() *Config {

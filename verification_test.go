@@ -123,8 +123,8 @@ func TestBrowserReceiveSMSFlow(t *testing.T) {
 	if submissions.Load() != 0 {
 		t.Fatal("invalid request reached verification handler")
 	}
-	// Let the fixture's cooldown expire without waiting a real minute. Polling
-	// must not resend; only an explicit SendSMSCode call may do so.
+	// 调整测试页面的冷却时间，避免实际等待一分钟。
+	// 轮询不能自动重发短信，只有显式调用 SendSMSCode 才能重发。
 	c.mu.Lock()
 	c.smsResendAt = time.Now().Add(-time.Second)
 	c.mu.Unlock()

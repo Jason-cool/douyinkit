@@ -9,8 +9,8 @@ import (
 
 const loginProbeTimeout = 4 * time.Second
 
-// pageLoginState only uses actual chat/login elements, never the positional
-// fallback used when scanning conversations.
+// pageLoginState 只使用真实的私信或登录元素判断页面状态，
+// 不使用扫描会话时按页面位置匹配元素的兜底逻辑。
 type pageLoginState struct {
 	ChatReady            bool             `json:"chat_ready"`
 	LoginVisible         bool             `json:"login_visible"`
@@ -84,9 +84,9 @@ func (c *Client) observeLoginLocked(ctx context.Context) (loginObservation, erro
 	return state, nil
 }
 
-// An indeterminate page after scanning is an SSO transition, not permission
-// to clear Cookies/localStorage. Only a non-destructive navigation is used if
-// it stays stuck after a grace period. Extra identity verification is left intact.
+// 扫码后页面状态尚未明确时，应视为单点登录跳转过程，
+// 不能清空 Cookie 或本地存储；超过等待宽限期仍未恢复时，
+// 仅执行保留存储的页面跳转，并保留额外身份验证会话。
 func (c *Client) handleLoginPendingLocked(ctx context.Context, state loginObservation) error {
 	if state.VerificationRequired {
 		c.setLastQR(nil)

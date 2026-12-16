@@ -227,7 +227,7 @@ const LOGIN_STATE_JS = `
   };
   const any = sel => [...document.querySelectorAll(sel)].some(visible);
   const qrVisible = any('#douyin_login_comp_scan_code_qrcode, #animate_qrcode_container, [id*="scan_code_qrcode"]');
-  // Only look for login words inside a visible login component/dialog.
+  // 仅在可见的登录组件或弹窗内查找登录提示。
   // A customer mentioning “扫码登录” in a chat message is not a login dialog.
   const loginRoots = '#douyin_login_comp, #login-full-panel, [role="dialog"], ' +
     '[data-e2e="login-dialog"], [class*="login-modal"], [class*="loginModal"], ' +
